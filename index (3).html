@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Signals & 369 Hz FFT Explorer</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #0b1120; color: #e2e8f0; display: flex; flex-direction: column; height: 100vh; }
+  header { padding: 10px 14px; background: #1e293b; border-bottom: 1px solid #334155; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  header strong { color: #22d3ee; font-size: 16px; margin-right: 6px; }
+  button { background: #334155; color: #f8fafc; border: 1px solid #475569; padding: 6px 11px; border-radius: 6px; cursor: pointer; font-size: 12px; }
+  button:hover { background: #475569; }
+  button.primary { background: #0891b2; border-color: #22d3ee; font-weight: 600; }
+  button.active { background: #0e7490; border-color: #38bdf8; }
+  label { font-size: 12px; color: #cbd5e1; display: flex; align-items: center; gap: 6px; }
+  main { flex: 1; display: flex; flex-direction: column; padding: 12px; gap: 10px; min-height: 0; }
+  .panel { flex: 1; background: #0f172a; border: 1px solid #334155; border-radius: 8px; display: flex; flex-direction: column; min-height: 0; }
+  .panel span { padding: 6px 10px; font-size: 12px; color: #94a3b8; border-bottom: 1px solid #1e293b; }
+  canvas { flex: 1; width: 100%; height: 100%; display: block; }
+  #readout { margin-left: auto; font-size: 12px; color: #38bdf8; font-family: monospace; }
+</style>
+</head>
+<body>
+<header>
+  <strong>Signals FFT Explorer</strong>
+  <button id="playBtn" class="primary">Play Sound</button>
+  <button data-preset="369" class="active">369 Hz Pure</button>
+  <button data-preset="369chord">3-6-9 Chord (369 + 639 + 963 Hz)</button>
+  <button data-preset="lab">Lab Tones (5 + 20 + 50 Hz)</button>
+  <label>Freq: <input id="freqSlider" type="range" min="20" max="1200" value="369" /> <span id="freqVal">369 Hz</span></label>
+  <label>Vol: <input id="volSlider" type="range" min="0" max="100" value="25" /></label>
+  <span id="readout">Ready — click Play Sound</span>
+</header>
+<main>
+  <div class="panel"><span>Time-Domain Waveform (Oscilloscope)</span><canvas id="scope"></canvas></div>
+  <div class="panel"><span>Live FFT Frequency Spectrum (0 – 1,200 Hz)</span><canvas id="fft"></canvas></div>
+</main>
+<script>
+const scope = document.getElementById('scope'), sctx = scope.getContext('2d');
+const fftCv = document.getElementById('fft'), fctx = fftCv.getContext('2d');
+const playBtn = document.getElementById('playBtn');
+const freqSlider = document.getElementById('freqSlider'), freqVal = document.getElementById('freqVal');
+const volSlider = document.getElementById('volSlider'), readout = document.getElementById('readout');
+
+let audioCtx = null, analyser = null, masterGain = null, oscs = [], playing = false, preset = '369';
+
+function resize() {
+  scope.width = scope.clientWidth; scope.height = scope.clientHeight;
+  fftCv.width = fftCv.clientWidth; fftCv.height = fftCv.clientHeight;
+}
+window.addEventListener('resize', resize);
+resize();
+
+function activeFreqs() {
+  if (preset === '369chord') return [369, 639, 963];
+  if (preset === 'lab') return [5, 20, 50];
+  return [Number(freqSlider.value)];
+}
+
+function stopAudio() {
+  oscs.forEach(o => { try { o.stop(); o.disconnect(); } catch {} });
+  oscs = [];
+  playing = false;
+  playBtn.textContent = 'Play Sound';
+  readout.textContent = 'Stopped';
+}
+
+function startAudio() {
+  stopAudio();
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  analyser = audioCtx.createAnalyser();
+  analyser.fftSize = 4096;
+  masterGain = audioCtx.createGain();
+  const freqs = activeFreqs();
+  masterGain.gain.value = (Number(volSlider.value) / 100) / Math.max(freqs.length, 1);
+  masterGain.connect(analyser);
+  analyser.connect(audioCtx.destination);
+
+  freqs.forEach(f => {
+    const osc = audioCtx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.value = f;
+    osc.connect(masterGain);
+    osc.start();
+    oscs.push(osc);
+  });
+  playing = true;
+  playBtn.textContent = 'Stop Sound';
+  readout.textContent = 'Playing: ' + freqs.join(' Hz + ') + ' Hz';
+}
+
+playBtn.onclick = () => playing ? stopAudio() : startAudio();
+
+document.querySelectorAll('button[data-preset]').forEach(btn => {
+  btn.onclick = () => {
+    preset = btn.dataset.preset;
+    document.querySelectorAll('button[data-preset]').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    if (preset === '369') { freqSlider.value = 369; freqVal.textContent = '369 Hz'; }
+    if (playing) startAudio();
+  };
+});
+
+freqSlider.oninput = () => {
+  preset = '369';
+  document.querySelectorAll('button[data-preset]').forEach(b => b.classList.remove('active'));
+  document.querySelector('button[data-preset="369"]').classList.add('active');
+  freqVal.textContent = freqSlider.value + ' Hz';
+  if (playing) startAudio();
+};
+
+volSlider.oninput = () => {
+  if (masterGain) masterGain.gain.value = (Number(volSlider.value) / 100) / Math.max(activeFreqs().length, 1);
+};
+
+function draw() {
+  const W1 = scope.width, H1 = scope.height, W2 = fftCv.width, H2 = fftCv.height;
+  sctx.fillStyle = '#0f172a'; sctx.fillRect(0, 0, W1, H1);
+  fctx.fillStyle = '#0f172a'; fctx.fillRect(0, 0, W2, H2);
+
+  if (playing && analyser) {
+    const timeData = new Uint8Array(analyser.fftSize);
+    analyser.getByteTimeDomainData(timeData);
+    sctx.strokeStyle = '#22d3ee'; sctx.lineWidth = 2; sctx.beginPath();
+    for (let i = 0; i < timeData.length; i += 2) {
+      const x = (i / timeData.length) * W1;
+      const y = ((timeData[i] - 128) / 128) * (H1 * 0.42) + H1 / 2;
+      i === 0 ? sctx.moveTo(x, y) : sctx.lineTo(x, y);
+    }
+    sctx.stroke();
+
+    const freqData = new Uint8Array(analyser.frequencyBinCount);
+    analyser.getByteFrequencyData(freqData);
+    const nyquist = audioCtx.sampleRate / 2;
+    const maxHz = 1200;
+    const maxBin = Math.min(freqData.length, Math.floor((maxHz / nyquist) * freqData.length));
+    fctx.fillStyle = '#22d3ee';
+    for (let b = 0; b < maxBin; b++) {
+      const x = (b / maxBin) * W2;
+      const barH = (freqData[b] / 255) * (H2 - 22);
+      fctx.fillRect(x, H2 - 18 - barH, Math.max(2, W2 / maxBin), barH);
+    }
+    fctx.fillStyle = '#94a3b8'; fctx.font = '11px monospace';
+    for (let hz = 0; hz <= maxHz; hz += 150) {
+      const x = (hz / maxHz) * W2;
+      fctx.fillText(hz + 'Hz', x + 3, H2 - 5);
+    }
+  } else {
+    sctx.fillStyle = '#475569'; sctx.font = '13px system-ui'; sctx.textAlign = 'center';
+    sctx.fillText('Click "Play Sound" above to hear 369 Hz and view the live oscilloscope + FFT peaks', W1 / 2, H1 / 2);
+  }
+  requestAnimationFrame(draw);
+}
+draw();
+</script>
+</body>
+</html>
